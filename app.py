@@ -36,12 +36,19 @@ ADB = None
 def pick_device():
     """USB and wireless debugging can both be connected; adb then refuses to guess. Prefer the cable.
     ANDROID_SERIAL is read by adb and by scrcpy."""
-    out = subprocess.run([ADB, 'devices'], capture_output=True, timeout=20, creationflags=NOWIN).stdout.decode()
-    serials = [l.split('\t')[0] for l in out.splitlines() if l.endswith('\tdevice')]
-    if not serials:
+    run = lambda *a: subprocess.run([ADB, *a], capture_output=True, timeout=20, creationflags=NOWIN).stdout.decode()
+    serials = lambda: [l.split('\t')[0] for l in run('devices').splitlines() if l.endswith('\tdevice')]
+    found = serials()
+    if not found:
+        # adb forgets Wi-Fi connections when it restarts: reconnect to phones advertising wireless debugging.
+        # Only phones that already trust this PC accept.
+        for ep in re.findall(r'_adb-tls-connect\._tcp\s+(\S+)', run('mdns', 'services')):
+            run('connect', ep)
+        found = serials()
+    if not found:
         raise RuntimeError('phone not connected (USB cable or wireless debugging)')
-    serials.sort(key=lambda s: ':' in s or '_adb-tls-connect' in s)  # USB serials first
-    os.environ['ANDROID_SERIAL'] = serials[0]
+    found.sort(key=lambda s: ':' in s or '_adb-tls-connect' in s)  # USB serials first
+    os.environ['ANDROID_SERIAL'] = found[0]
 
 
 def adb(*args, timeout=60):

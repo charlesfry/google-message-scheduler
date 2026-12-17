@@ -13,3 +13,6 @@ last_error.*
 .venv/
 __pycache__/
 *.pyc
+
+# Your own shortcuts
+*.lnk

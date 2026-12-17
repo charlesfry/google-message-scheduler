@@ -72,7 +72,11 @@ Open **Google Message Scheduler.bat** (Arch: `./google-message-scheduler.sh`). T
 - **Google Message Scheduler: history**: messages.google.com, so you can read past conversations. Pair it once with the QR
   code (phone: Google Messages › profile picture › *Device pairing*). The sign-in is kept in `webdata/`.
 
-To get a shortcut, right-click `Google Message Scheduler.bat` › *Send to* › *Desktop (create shortcut)*.
+To add it to the **Start Menu** with the bunny icon (Windows), run this once from the project folder:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\add-to-start-menu.ps1
+```
+Then press Start and type *Google Message Scheduler*. Right-click it › *Pin to Start* to keep it there.
 
 ## Daily use
 
@@ -101,9 +105,10 @@ Notes:
 - **"phone not connected"**:
   - Run `adb devices`.
   - **USB:** if nothing is listed, unlock the phone and replug, then accept the prompt.
-  - **Wi-Fi:** wireless debugging turns itself off when the phone changes networks, and adb forgets the connection
-    after the PC restarts. Turn Wireless debugging back on, then run `adb connect <ip:port>`, using the address
-    shown on that screen.
+  - **Wi-Fi:** the app reconnects by itself when the phone and PC are on the same network. Wireless debugging turns
+    itself off when the phone changes networks, so check it's still on, then press **↻**. Still nothing? Run
+    `adb connect <ip:port>` with the address shown on the Wireless debugging screen.
+  - **Phone Link** being connected doesn't help: it's a separate Microsoft connection the app can't use.
 - **"unauthorized"** in `adb devices`: unlock the phone and accept *Allow USB debugging?*.
 - **A message failed**: press **↻ retry**. `last_error.txt` shows what the phone's screen had on it when it failed,
   and the error names the step. A Google Messages update that changes its screens is the usual cause.
