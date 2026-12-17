@@ -1,0 +1,15 @@
+# Personal data the app writes at runtime: never commit.
+# recipients and last send times
+data.json
+e2e_data.json
+# Google Messages sign-in (cookies) for the history window
+webdata/
+# phone screen dumps: can contain message text and contact names
+last_error.*
+.env
+.env.*
+
+# Local environment
+.venv/
+__pycache__/
+*.pyc

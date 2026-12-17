@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Google Message Scheduler</title>
+<style>
+  /* neon violet + neon blue on near-black */
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif;
+          --violet: #b026ff; --blue: #00d4ff; --bg: #0b0a1a; --panel: #15122b; --ink: #e9e6ff; --line: #3a2f6b; }
+  body { margin: 0; padding: 14px; display: flex; flex-direction: column; gap: 10px; height: 100vh; box-sizing: border-box;
+         background: radial-gradient(circle at 15% 0%, #241a4d 0, var(--bg) 55%); color: var(--ink); }
+  h1 { margin: 0; font-size: 18px; background: linear-gradient(90deg, var(--violet), var(--blue)); -webkit-background-clip: text; background-clip: text; color: transparent;
+       filter: drop-shadow(0 0 6px #b026ff88); }
+  label { font-weight: 600; font-size: 12px; color: var(--blue); opacity: .9; }
+  input, textarea, button { font: inherit; color: inherit; background: var(--panel); padding: 7px 9px; border-radius: 10px; border: 1px solid var(--line); box-sizing: border-box; }
+  input:focus, textarea:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue), 0 0 12px #00d4ff66; }
+  textarea { width: 100%; min-height: 110px; resize: vertical; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .grow { flex: 1; }
+  .nudge { margin-top: -4px; } .nudge span { font-size: 12px; color: var(--blue); opacity: .9; }
+  .nudge button { cursor: pointer; white-space: nowrap; } .nudge button[data-min] { padding: 4px 9px; margin-left: -4px; }
+  .nudge button:hover { border-color: var(--violet); box-shadow: 0 0 8px #b026ff66; }
+  #drop { border: 2px dashed var(--line); border-radius: 14px; padding: 10px; min-height: 90px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #drop.over { border-color: var(--violet); box-shadow: 0 0 16px #b026ff66 inset; }
+  #drop .hint { opacity: .65; width: 100%; text-align: center; }
+  .thumb { position: relative; }
+  .thumb img { height: 90px; border-radius: 10px; display: block; box-shadow: 0 0 10px #00d4ff44; }
+  .thumb button { position: absolute; top: 2px; right: 2px; padding: 0 6px; border-radius: 50%; background: #000a; color: #fff; border: 0; cursor: pointer; }
+  #go { background: linear-gradient(90deg, var(--violet), var(--blue)); color: #fff; border: 0; font-weight: 700; padding: 11px; cursor: pointer; border-radius: 999px;
+        box-shadow: 0 0 14px #b026ff99, 0 0 22px #00d4ff55; text-shadow: 0 0 4px #0008; }
+  #go:hover { filter: brightness(1.15); }
+  #status { font-size: 12px; }
+  #jobs { flex: 1; overflow: auto; border-top: 1px dashed var(--line); padding-top: 6px; font-size: 13px; }
+  .job { padding: 4px 0; border-bottom: 1px solid #ffffff0d; }
+  .job .s { font-weight: 600; }
+  .ok { color: #39ff88; text-shadow: 0 0 6px #39ff8866; } .err { color: #ff4d8d; } .run { color: var(--blue); }
+</style>
+</head>
+<body>
+  <div class="row"><h1>🐰 Google Message Scheduler</h1><span class="grow"></span><span id="status">Starting…</span><button id="refresh" title="Reload contacts / reconnect">↻</button></div>
+
+  <div>
+    <label for="to">To</label>
+    <input id="to" list="contacts" placeholder="Name or number" style="width:100%">
+    <datalist id="contacts"></datalist>
+  </div>
+
+  <div>
+    <label for="text">Message</label>
+    <textarea id="text" autofocus placeholder="Good morning! 🐰"></textarea>
+  </div>
+
+  <div id="drop"><div class="hint">🐇 Paste (Ctrl+V) or drop bunny pics here</div></div>
+
+  <div class="row">
+    <div class="grow"><label for="when">Send at</label><br><input id="when" type="datetime-local" style="width:100%"></div>
+    <div><label for="inc">Then +hours</label><br><input id="inc" type="number" min="0" step="0.25" style="width:90px"></div>
+  </div>
+  <div class="row nudge">
+    <span>Day</span><button type="button" data-min="-1440" title="−1 day">▼</button><button type="button" data-min="1440" title="+1 day">▲</button>
+    <span>Hour</span><button type="button" data-min="-60" title="−1 hour">▼</button><button type="button" data-min="60" title="+1 hour">▲</button>
+    <span>Min</span><button type="button" data-min="-1" title="−1 minute (hold to repeat)">▼</button><button type="button" data-min="1" title="+1 minute (hold to repeat)">▲</button>
+    <span class="grow"></span>
+    <button id="now" type="button" title="Set to right now: sends immediately">Now</button><button id="tmrw" type="button" title="Tomorrow at 8:00 AM">Tomorrow 8 AM</button>
+  </div>
+
+  <button id="go">Hop it! 🥕  (Enter · Shift+Enter = new line)</button>
+
+  <div id="jobs"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { contacts: [], last: {}, inc: 24 }, images = [];
+
+const pad = n => String(n).padStart(2, '0');
+const toLocal = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const digits = s => (s || '').replace(/[^\d+]/g, '');
+
+function recipient() {
+  const v = $('to').value.trim();
+  const c = state.contacts.find(c => `${c.name} — ${c.number}` === v || c.name === v);
+  return c ? c.number : digits(v);
+}
+
+function defaultTime() {
+  const last = state.last[recipient()];
+  if (last) { const d = new Date(last); d.setMinutes(d.getMinutes() + state.inc * 60); return d; }
+  const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return d;  // first message: tomorrow 8:00
+}
+
+async function loadState(reload) {
+  $('status').textContent = 'Talking to phone…';
+  state = await pywebview.api.state(!!reload);
+  $('contacts').innerHTML = state.contacts.map(c => `<option value="${c.name} — ${c.number}">`).join('');
+  $('inc').value = state.inc;
+  $('status').innerHTML = state.phone ? `<span class="ok">🐰 ${state.phone}</span>` : `<span class="err">💤 ${state.error || 'Phone not connected'}</span>`;
+  if (!$('to').value && state.lastTo) $('to').value = state.lastTo;
+  $('when').value = toLocal(defaultTime());
+}
+
+function renderImages() {
+  $('drop').innerHTML = images.length ? '' : '<div class="hint">🐇 Paste (Ctrl+V) or drop bunny pics here</div>';
+  images.forEach((im, i) => {
+    const t = document.createElement('div'); t.className = 'thumb';
+    t.innerHTML = `<img src="${im.data}"><button title="Remove">×</button>`;
+    t.querySelector('button').onclick = () => { images.splice(i, 1); renderImages(); };
+    $('drop').appendChild(t);
+  });
+}
+
+function addFile(f) {
+  if (!f || !f.type.startsWith('image/')) return;
+  const r = new FileReader();
+  r.onload = () => { images.push({ name: f.name || 'pasted.png', data: r.result }); renderImages(); };
+  r.readAsDataURL(f);
+}
+
+document.addEventListener('paste', e => {
+  const files = [...e.clipboardData.items].filter(i => i.type.startsWith('image/')).map(i => i.getAsFile());
+  if (files.length) { e.preventDefault(); files.forEach(addFile); }
+});
+const drop = $('drop');
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); [...e.dataTransfer.files].forEach(addFile); };
+
+$('to').onchange = () => { $('when').value = toLocal(defaultTime()); };
+$('now').onclick = () => { $('when').value = toLocal(new Date()); $('text').focus(); };  // within a minute = send right away
+// ▲▼ nudge Send at; hold to repeat
+document.querySelectorAll('[data-min]').forEach(b => {
+  let t;
+  const step = () => {
+    const d = new Date($('when').value || Date.now());
+    d.setMinutes(d.getMinutes() + +b.dataset.min);  // setMinutes: a day stays 24h on the clock across DST
+    $('when').value = toLocal(d < new Date() ? new Date() : d);  // never earlier than now
+  };
+  const stop = () => clearTimeout(t);
+  b.onpointerdown = () => { step(); t = setTimeout(function rep() { step(); t = setTimeout(rep, 80); }, 400); };
+  b.onpointerup = b.onpointerleave = stop;
+  b.onclick = e => { if (!e.detail) step(); };  // keyboard / accessibility (mouse already stepped on pointerdown)
+});
+$('tmrw').onclick = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); $('when').value = toLocal(d); $('text').focus(); };
+$('inc').onchange = () => { state.inc = +$('inc').value || 0; pywebview.api.set_inc(state.inc); };
+$('refresh').onclick = () => loadState(true);
+// Enter = schedule (from the message box or anywhere outside an input); Shift+Enter = newline.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  if (e.target === $('text') || e.target === document.body || e.target.tagName === 'BUTTON') { e.preventDefault(); $('go').click(); }
+});
+
+$('go').onclick = async () => {
+  const to = recipient(), text = $('text').value.trim(), when = $('when').value;
+  if (!to) return alert('Pick a recipient.');
+  if (!text && !images.length) return alert('Add text or an image.');
+  if (!when) return alert('Pick a time.');
+
+  // Queue it and clear the composer right away so the next one can be typed while the phone works.
+  const job = { to, label: $('to').value, text, images, when };
+  images = []; renderImages(); $('text').value = '';
+  state.last[to] = when; state.lastTo = $('to').value;
+  $('when').value = toLocal(defaultTime());
+  $('text').focus();
+
+  const el = document.createElement('div'); el.className = 'job';
+  el.innerHTML = '<span class="s"></span> <span class="d"></span>';
+  el.querySelector('.d').textContent = `${when.replace('T', ' ')} → ${job.label}: ${text.slice(0, 40)} ${job.images.length ? '🖼×' + job.images.length : ''}`;
+  $('jobs').prepend(el);
+  run(job, el);
+};
+
+async function run(job, el) {
+  const s = el.querySelector('.s');
+  const soon = new Date(job.when) <= new Date(Date.now() + 60000);
+  s.className = 's run'; s.textContent = soon ? '🐇 sending now…' : '🐇 hopping…';
+  const r = await pywebview.api.schedule(job);
+  if (r.ok) { s.className = 's ok'; s.textContent = r.sent ? '🥕 sent' : '🥕 scheduled'; return; }
+  s.className = 's err'; s.textContent = `✗ ${r.error} `;
+  const b = document.createElement('button'); b.textContent = '↻ retry'; b.style.padding = '1px 8px';
+  b.onclick = () => run(job, el);
+  s.appendChild(b);
+}
+
+window.addEventListener('pywebviewready', () => loadState(false));
+</script>
+</body>
+</html>
